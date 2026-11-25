@@ -1,0 +1,400 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\graphicspath{{figures/}}
+
+\newtcolorbox{keyidea}[1][]{colback=blue!4,colframe=blue!45!black,fonttitle=\bfseries\small,
+  title={Key ideas in simple words#1},boxrule=0.6pt,arc=2pt,left=5pt,right=5pt,top=3pt,bottom=3pt,fontupper=\small}
+
+\newtheorem*{claim}{Claim}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\bx}{\mathbf{x}}
+\newcommand{\bv}{\mathbf{v}}
+\newcommand{\bw}{\mathbf{w}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\by}{\mathbf{y}}
+\newcommand{\one}{\mathbf{1}}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries Cricket Analytics: Least Squares \& the Rayleigh Quotient}\\[4pt]
+{\large Linear Algebra, Fall 2026: Semester Project Report}\\[10pt]
+\begin{tabular}{ll}
+\toprule
+Roll numbers & \textbf{i250592} and \textbf{i250565}\\
+$S = R_1 + R_2$ & $250592 + 250565 = 501157$\\
+VARIANT $= S \bmod 8$ & \textbf{5}: Men's T20Is, 2024 to January 2025\\
+SEED $= S \bmod 1000$ & \textbf{157} (used for every random step)\\
+Code & \texttt{part\_A.ipynb}, \texttt{part\_B.ipynb} (data read from \texttt{data/variant\_5/})\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Introduction}
+
+This project asks two questions about real ball-by-ball cricket data from Cricsheet \cite{cricsheet}.
+\textbf{Part A} asks whether linear algebra can beat the TV graphic ``projected score $= 20\times$ current run rate'' when predicting a T20 first-innings total from the state of the innings after 10 overs. We solve the same least-squares problem three ways (normal equations, our own QR factorisation, our own gradient descent), check them against scikit-learn, and study the geometry and the numerical stability behind them.
+\textbf{Part B} uses the Rayleigh quotient $R(A,\bx)=\bx^\top A\bx/\bx^\top\bx$ to scout batters. It gives us PCA, Fisher's linear discriminant and spectral graph partitioning, and it leads to a short section on vector search.
+
+\textbf{Our slice} (variant 5) is men's T20 internationals from January 2024 to January 2025: 400 first innings for Part A and 150 batters (each faced at least 120 balls) for Part B, of which we keep a random 140 (\texttt{random\_state=157}). This slice mixes full-member teams (India, Australia, Pakistan, \dots) with many associate nations, so it contains very one-sided matches (scores from 17 to Zimbabwe's record 344). That makes the prediction problem noisy.
+
+Table~\ref{tab:choices} lists every open choice we made and why.
+
+\textbf{Rules we followed.} Inside our implementations we only use matrix products, transposes, norms, \texttt{np.linalg.solve} and \texttt{np.linalg.cholesky}. Every eigenvector, principal component, discriminant direction and Fiedler vector comes from our own power iteration, RQI, deflation and triangular solvers. \texttt{np.linalg.eigh}, \texttt{qr}, \texttt{svd} and scikit-learn appear only in separate verification cells, or where the handout explicitly allows them (singular values and condition numbers in Part A, $\lambda_{\min},\lambda_{\max}$ in B1, the connectivity check in B5).
+
+\begin{table}[tbp]
+\centering\small
+\caption{Open choices left to us by the handout, and why we made them.}
+\label{tab:choices}
+\begin{tabular}{p{3.4cm}p{4.2cm}p{7.6cm}}
+\toprule
+Where & Choice & Justification\\
+\midrule
+A1 dummies & keep \texttt{middle}, \texttt{late}; baseline \texttt{early} & Any one dummy must go to avoid the trap; ``early'' is the natural reference period.\\
+A1/B standardisation & divide by the population std ($n$) & Makes $C=Z^\top Z/n$ exactly the correlation matrix (trace 12). The $n$ vs $n-1$ difference is 0.16\% for $n=318$ and changes nothing.\\
+A1 dummies scaled? & yes, all 10 features standardised & Equal scales are what make gradient descent fast (A4).\\
+A4 gradient descent & $\theta_0=0$; stop when $\|\nabla J\|<10^{-8}$; max 50{,}000 its; stop if $J>10^{12}$ & $\|\theta-\theta^\ast\|\le\|\nabla J\|/\lambda_{\min}(H)\approx10^{-6}$; 50k iterations take under a second and suffice for every stable $\eta\ge0.1$.\\
+A5 GD model in the table & $\eta=0.49$ & Largest tried rate below $2/\lambda_{\max}=0.4963$.\\
+B2 power iteration & random start (seed 157); stop when $\|A\bx-R\bx\|<10^{-10}$; max 5{,}000 & The residual is 0 exactly at an eigenvector; $10^{-10}$ is about $10^{-11}$ relative to $\|C\|$.\\
+B2 RQI & stop at residual $<10^{-12}$; max 50; stop on \texttt{LinAlgError} & Cubic convergence makes a tight tolerance cost at most one extra step.\\
+B3 eigenvector signs & largest $|$loading$|$ made positive & Signs are arbitrary; this makes results reproducible and names readable.\\
+B4 regularisation & $\varepsilon=0$ & $\kappa(S_W)=3.3\times10^3$ only, so Cholesky is accurate; $\varepsilon=10^{-6}\,\mathrm{tr}(S_W)/12$ changes directions by $1-|\cos|\approx10^{-8}$.\\
+B5 Fiedler solver & $\sigma=1.05\,\hat\lambda_{\max}(L)$; stop when residual $<10^{-8}$; max 50{,}000 & Smallest safe shift gives the fastest rate; the margin is needed because $\hat\lambda_{\max}\le\lambda_{\max}$.\\
+B6 sorting & \texttt{sort\_values("player")}, index from 0 & As instructed; query = position $157\bmod140=17$.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Part A: Beat the Projected Score}
+
+\subsection{A1: Data preparation}
+\textbf{Goal.} Turn \texttt{innings.csv} into a clean design matrix $X$ and target $\by$ (\texttt{final\_total}).
+
+\textbf{Missing values.} The file has 400 rows and 16 columns. The eight 10-over columns are blank in exactly \textbf{2 rows}: Cameroon (30 all out against Malawi) and Lesotho (47 all out against Cameroon). In cricket terms, these teams were \emph{all out inside 10 overs}, so the innings never reached the 10-over mark and there is no 10-over state to predict from. We removed them (398 rows left) and dropped the identifier columns.
+
+\textbf{The dummy-variable trap.} \texttt{period} has three values. Each match is in exactly one period, so $d_{\text{early}}+d_{\text{middle}}+d_{\text{late}}=1$ for every row, which is exactly the intercept column. Hence $X\bv=\mathbf 0$ for $\bv=(1,0,\dots,0,-1,-1,-1)^\top$, so $X^\top X\bv=\mathbf 0$ and $X^\top X$ is singular: the normal equations have infinitely many solutions. Numerically, on the raw matrix [ones, 8 numeric features, 3 dummies] the smallest singular value is $\mathbf{4.7\times10^{-15}}$ (largest 1587): zero to machine precision. With only two dummies it becomes $0.694$.
+
+\textbf{The second trap: \texttt{crr\_10}.} The current run rate is defined as $\texttt{crr\_10}=\texttt{runs\_10}/10$. Placing it next to \texttt{runs\_10} creates another exact linear dependency, $\texttt{crr\_10}-0.1\,\texttt{runs\_10}=0$, so it is the same problem as the dummy trap (one column is a linear combination of others). The smallest singular value drops to $\mathbf{3.2\times10^{-14}}$. We drop \texttt{crr\_10} from the features and keep it only for the TV projection.
+
+\textbf{Correlations} (Figure~\ref{fig:heat}). With \texttt{final\_total}: \texttt{runs\_10} $0.874$, \texttt{dots\_10} $-0.810$, \texttt{runs\_last3} $0.707$, \texttt{fours\_10} $0.687$, \texttt{wkts\_10} $-0.598$, \texttt{sixes\_10} $0.587$; \texttt{extras\_10}, \texttt{won\_toss} and the period dummies are near zero. The strongly correlated group is the \emph{scoring block} (runs, fours, sixes, runs in overs 8 to 10, and dots with the opposite sign, $r=-0.86$ with runs): runs \emph{are} made of boundaries and non-dot balls, and overs 8 to 10 are part of the first 10 overs. Wickets go with fewer runs ($-0.56$) and more dots ($+0.58$): a struggling side scores slowly and loses wickets, and new batters need time to settle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{A1_correlation_heatmap.png}
+\caption{Correlation heatmap of the 10 model features and the target. The red/blue block in the top-left is the ``scoring block''. Toss, extras and period are almost uncorrelated with everything.}
+\label{fig:heat}
+\end{figure}
+
+\textbf{Split and standardisation.} We split 80/20 with \texttt{random\_state=157} (318 train, 80 test). We then standardise each feature with the \emph{training} mean and standard deviation, and apply the same numbers to the test set. \textbf{Why not test statistics?} The test set plays the role of future matches. Using its mean and spread would leak information about those matches into the model, so the reported test error would be optimistically biased; in real use you predict one match at a time and have no test set to compute statistics from. Finally we add a column of ones: $X_{\text{train}}\in\R^{318\times11}$.
+
+\subsection{A2: Normal equations}
+\textbf{Derivation.} We minimise $f(\theta)=\|X\theta-\by\|_2^2=\theta^\top X^\top X\theta-2\theta^\top X^\top\by+\by^\top\by$. Its gradient is $\nabla f=2X^\top X\theta-2X^\top\by$, and setting it to zero gives
+\[ X^\top X\,\theta = X^\top\by. \]
+The Hessian $2X^\top X$ is positive semidefinite, since $\bv^\top X^\top X\bv=\|X\bv\|^2\ge0$, so $f$ is convex and every solution is a global minimum. With full column rank (A1) it is positive definite and the minimiser is unique. We solve it with \texttt{np.linalg.solve} (no inverse).
+
+\textbf{Condition numbers.} From the singular values, $\kappa(X)=21.869$ and $\kappa(X^\top X)=478.246=\kappa(X)^2$ (relative gap $7\times10^{-14}$). The reason: if $X=U\Sigma V^\top$ then $X^\top X=V\Sigma^2V^\top$, so every singular value is squared. \textbf{Why it matters:} solving a system with condition number $\kappa$ can lose about $\log_{10}\kappa$ of our 16 digits. QR works with $\kappa(X)$ (1.3 digits lost here), but the normal equations work with $\kappa(X)^2$ (2.7 digits). Both are harmless for our well-scaled $X$, but for unscaled data ($\kappa(X)\approx2.3\times10^3$, so $\kappa(X^\top X)\approx5\times10^6$) or near-collinear data, the normal equations can lose most of their accuracy.
+
+\subsection{A3: QR decomposition with Modified Gram--Schmidt}
+\textbf{Method.} We factor $X=QR$ ($Q$ with orthonormal columns, $R$ upper triangular). Then $\|X\theta-\by\|$ is minimised by $R\theta=Q^\top\by$, which we solve with our own back substitution, $\theta_i=(b_i-\sum_{j>i}R_{ij}\theta_j)/R_{ii}$ from the bottom up. In \emph{Modified} Gram--Schmidt, as soon as column $k$ is normalised into $\mathbf q_k$, its component is removed from all later columns. This keeps $Q$ far more orthogonal in floating point than the classical version.
+
+\textbf{Results.} $\|Q^\top Q-I\|_F=3.8\times10^{-15}$, $\|QR-X\|_F=7.4\times10^{-15}$ (relative $1.2\times10^{-16}$), $R$ upper triangular with a positive diagonal, and $|R|$ agrees with NumPy's QR to $5\times10^{-15}$. The QR and normal-equation coefficients agree to $\max|\Delta\theta|=4\times10^{-13}$: with $\kappa(X)\approx22$ the extra squaring costs nothing visible.
+
+\subsection{A4: Gradient descent}
+\textbf{Method.} $J(\theta)=\frac1{2n}\|X\theta-\by\|^2$, $\nabla J=\frac1nX^\top(X\theta-\by)$, $\theta\leftarrow\theta-\eta\nabla J$. The error $\mathbf e_k=\theta_k-\theta^\ast$ obeys $\mathbf e_{k+1}=(I-\eta H)\mathbf e_k$ with Hessian $H=\frac1nX^\top X$. Along an eigenvector of $H$ with eigenvalue $\lambda$, the error is multiplied by $(1-\eta\lambda)$ every step. So GD converges if and only if $|1-\eta\lambda|<1$ for all $\lambda$, that is, $\boxed{\eta<2/\lambda_{\max}}$.
+
+\textbf{Numbers.} $\lambda_{\max}(H)=4.0295$, $\lambda_{\min}(H)=0.00843$, $\kappa(H)=478$, so $2/\lambda_{\max}=0.4963$. With $\eta=0.01, 0.1, 0.3, 0.49$ GD converges (the first only reaches the 50{,}000-iteration limit, because $1-\eta\lambda_{\min}=0.99992$); $\eta=0.1, 0.3, 0.49$ need 19{,}463, 6{,}483 and 3{,}966 iterations. With $\eta=0.50$ it diverges (Figure~\ref{fig:gd}a). Right at the threshold (Figure~\ref{fig:gd}b), $0.98\times2/\lambda_{\max}$ converges, $1.02\times$ blows up ($|1-\eta\lambda_{\max}|=1.04$), and exactly $2/\lambda_{\max}$ stalls because the top mode is multiplied by $-1$ forever. This confirms the theory.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.5\textwidth}\includegraphics[width=\linewidth]{A4_gd_learning_rates.png}\caption{Five learning rates}\end{subfigure}%
+\begin{subfigure}{0.5\textwidth}\includegraphics[width=\linewidth]{A4_gd_divergence.png}\caption{At the critical rate $2/\lambda_{\max}$}\end{subfigure}
+\caption{Gradient descent loss curves. (a) Every $\eta<0.4963$ reaches the optimum $J^\ast=214.09$; $\eta=0.5$ explodes. In the first 100 steps $\eta=0.3$ beats $\eta=0.49$, because near the stability limit the steep direction zig-zags ($|1-0.49\cdot4.03|=0.97$), but in the long run the larger step wins because the slow direction decides convergence. (b) Just below, at and just above the limit.}
+\label{fig:gd}
+\end{figure}
+
+\textbf{Unstandardised features.} With raw units (\texttt{runs\_10} about 68, \texttt{won\_toss} 0/1, plus the intercept), $\lambda_{\max}(H)=6198$ and $\lambda_{\min}(H)=0.0012$, so $\kappa(H)=5.2\times10^6$, about 10{,}000 times worse. Using $\eta=1.9/\lambda_{\max}$ in both cases (95\% of each stability limit), the standardised problem is within 0.1\% of the optimum after 201 iterations and fully converged after 4{,}122. The raw problem is still 3.4\% above the optimum after 50{,}000 iterations (Figure~\ref{fig:raw}). \textbf{Explanation:} the step size is capped by the steepest direction ($\eta<2/\lambda_{\max}$), while the slowest direction shrinks only by $1-\eta\lambda_{\min}\approx1-2/\kappa(H)$ per step, so the iterations needed grow roughly like $\kappa(H)$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\textwidth]{A4_gd_standardized_vs_raw.png}
+\caption{Relative distance to the optimum for standardised (blue, $\kappa(H)=478$) and raw features (orange, $\kappa(H)=5.2\times10^6$).}
+\label{fig:raw}
+\end{figure}
+
+\begin{keyidea}[: conditioning]
+The condition number measures how ``stretched'' the bowl-shaped loss surface is. A round bowl ($\kappa\approx1$): gradient descent walks straight to the bottom. A long narrow valley ($\kappa$ huge): it bounces between the steep walls and crawls along the flat floor. Standardising the features makes the bowl rounder. The same number also tells us how many digits a solver can lose, and forming $X^\top X$ squares it.
+\end{keyidea}
+
+\subsection{A5: Comparison with scikit-learn and the broadcast}
+\begin{table}[H]
+\centering\small
+\caption{Test-set comparison (80 innings). Coefficients are in standardised units; metrics are computed manually and match \texttt{sklearn.metrics}. Times are the best of 7 runs on our machine and vary slightly between runs.}
+\label{tab:a5}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+ & Normal eq. & QR (MGS) & GD ($\eta=0.49$) & scikit-learn & TV projection\\
+\midrule
+intercept & 143.289 & 143.289 & 143.289 & 143.289 & --\\
+runs\_10 & 24.427 & 24.427 & 24.427 & 24.427 & --\\
+wkts\_10 & $-7.049$ & $-7.049$ & $-7.049$ & $-7.049$ & --\\
+fours / sixes\_10 & 2.342 / 0.400 & same & same & same & --\\
+dots / extras\_10 & $-9.418$ / 0.147 & same & same & same & --\\
+runs\_last3 / toss & 2.968 / 0.802 & same & same & same & --\\
+period mid / late & $-4.565$ / $-3.074$ & same & same & same & --\\
+$\max|\theta-\theta_{\text{sk}}|$ & $1.0\times10^{-12}$ & $6.1\times10^{-13}$ & $9.6\times10^{-7}$ & 0 & --\\
+MSE & 642.84 & 642.84 & 642.84 & 642.84 & 724.73\\
+RMSE & \textbf{25.35} & 25.35 & 25.35 & 25.35 & 26.92\\
+MAE & 20.26 & 20.26 & 20.26 & 20.26 & 20.45\\
+$R^2$ & 0.752 & 0.752 & 0.752 & 0.752 & 0.721\\
+fit time (ms) & 0.02 & 0.25 & 31.8 & 0.44 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Differences between our methods.} All four fits are the same model. The normal equations and QR differ from scikit-learn only by rounding ($10^{-12}$). Gradient descent differs by $10^{-6}$ because of its stopping rule ($\|\nabla J\|<10^{-8}$ leaves $\theta$ off by about $10^{-8}/\lambda_{\min}$). The metrics agree to every printed digit. Speeds differ: the normal equations need one $11\times11$ solve; our MGS loops in Python; scikit-learn adds input checks and an SVD-type solver; GD needs about 4{,}000 iterations.
+
+\textbf{Do we beat the broadcast?} Yes, but modestly: \textbf{RMSE 25.35 vs 26.92, so 1.57 runs better}, and $R^2$ 0.752 vs 0.721 (MAE is almost equal). The 10-over state explains three quarters of the variance; the rest is decided in overs 11 to 20.
+
+\textbf{The TV projection is biased low.} Actual minus projection averages $+8.5$ runs on the test set (it is too low for 57\% of innings) and $+9$ over all 398 innings. On average teams score 68.1 runs in overs 1 to 10 but 76.7 in overs 11 to 20. Table~\ref{tab:tvbias} shows the bias depends on wickets in hand: with 0 to 3 down it is 9 to 12 runs, because set batters accelerate, above all in the last five (death) overs, which ``$20\times$ current rate'' assumes away. With 4 or more down it almost vanishes: the lower order cannot accelerate as much, and some of these sides are bowled out early. Our model is nearly unbiased (mean test error $+0.9$) because the intercept and the wickets coefficient learn this.
+
+\begin{table}[H]
+\centering\small
+\begin{minipage}{0.44\textwidth}
+\centering
+\caption{TV projection error (actual $-$ projection), all 398 innings.}
+\label{tab:tvbias}
+\begin{tabular}{lrrr}
+\toprule
+wkts at 10 ov. & innings & mean & median\\
+\midrule
+0--1 & 79 & $+9.1$ & $+8$\\
+2--3 & 193 & $+11.9$ & $+12$\\
+4+ & 126 & $+3.3$ & $0$\\
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}{0.53\textwidth}
+\centering
+\includegraphics[width=\linewidth]{A5_tv_vs_model.png}
+\captionof{figure}{Left: predicted vs actual on the test set. Right: errors by wickets lost; the TV errors (orange) sit mostly above zero for 0 to 3 wickets.}
+\label{fig:tv}
+\end{minipage}
+\end{table}
+
+\subsection{A6: Geometry and diagnostics}
+\textbf{Orthogonality.} $\max|X^\top\mathbf r|=1.5\times10^{-11}$ (relative to $\|X\|\|\mathbf r\|=2.2\times10^4$; the largest cosine between $\mathbf r$ and a column is $2.3\times10^{-15}$). The fitted vector $\hat\by=X\hat\theta$ is the \emph{orthogonal projection} of $\by$ onto the column space of $X$. The shortest path from a point to a plane meets the plane at a right angle, so the residual is perpendicular to every column. Because one column is all ones, the residuals also sum to zero.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{A6_diagnostics.png}
+\caption{Predicted vs actual (left) and residuals vs predicted (right), with the mean residual in 10 equal-count bins (black).}
+\label{fig:diag}
+\end{figure}
+
+\textbf{What the plots show.} The points follow the diagonal with about $\pm22$ runs of scatter; the biggest miss is Zimbabwe's record 344 (predicted 269). The residual spread is roughly constant (std 21 to 22 runs in every quartile of $\hat y$). The binned means stay within $\pm6$ runs but form a slight \emph{hump}: negative at both ends (about $-5.5$), positive in the middle, and a fitted quadratic term in $\hat y$ is $-0.75$ runs. So the relationship is \emph{mostly} but not purely linear. Struggling sides get bowled out, so their totals stop growing, and the value of runs depends on wickets in hand (80/1 is worth far more than 80/6): that is an \emph{interaction}, which an additive linear model cannot express. These effects are small compared with the noise.
+
+\textbf{Wickets in original units.} $\theta_{\text{wkts}}/\sigma_{\text{wkts}}=-7.049/1.633=-4.32$:
+\begin{center}\emph{``In this slice, each wicket lost by the 10-over mark costs about \textbf{4.3} runs.''}\end{center}
+This is the cost \emph{holding runs, dots, boundaries and momentum fixed}. Wickets alone have a slope of $-18.3$ runs, but most of that damage already shows up in \texttt{runs\_10} and \texttt{dots\_10}.
+
+\textbf{Largest coefficients.} (1) \texttt{runs\_10} $+24.4$ ($+1.10$ final runs per early run: runs count directly, and a fast start also signals a good pitch and batters). (2) \texttt{dots\_10} $-9.4$ ($-1.2$ runs per dot ball \emph{at equal runs}: a side that needed many dots relies on boundaries and cannot rotate the strike, a sign of a slow pitch or good bowling). (3) \texttt{wkts\_10} $-7.0$. Next is \texttt{period\_middle} ($-9.9$ runs vs the early period): the middle third of dates (9 June to 28 September 2024) contains most of the 2024 T20 World Cup in the USA and West Indies, known for slow, low-scoring pitches.
+
+\textbf{Sign flips.} On the training set no coefficient has the opposite sign to its correlation with the target. But \texttt{won\_toss} ($r=+0.006$) and \texttt{period\_late} ($r=-0.023$) are borderline, and on all 398 innings their signs do flip. \textbf{Why flips happen:} a coefficient is an effect \emph{with the other features fixed}. \texttt{sixes\_10} is strongly correlated with \texttt{runs\_10} ($0.71$), so once runs are known, sixes only answer ``given the same runs, does it matter that more came in sixes?''. Its coefficient falls from $+9.95$ without \texttt{runs\_10} to $+0.40$ with it. If, at fixed runs, more sixes meant more dots in between (all-or-nothing hitting), it would turn negative despite a positive correlation. With correlated (multicollinear) features the data cannot cleanly split the shared effect, so individual coefficients are unstable while the predictions stay stable.
+
+\begin{keyidea}[: least squares as projection]
+All possible predictions $X\theta$ form a flat subspace. Least squares picks the point in it closest to the real totals $\by$, which is the foot of the perpendicular. That is why $X^\top(\by-X\hat\theta)=0$, and why normal equations, QR and gradient descent must all land on the same point: they are three routes to the same perpendicular foot.
+\end{keyidea}
+
+%=====================================================================
+\section{Part B: Scouting with the Rayleigh Quotient}
+
+\textbf{Data.} We keep 140 of the 150 batters (55 top, 64 middle, 21 lower order) and standardise the 12 features. $C=Z^\top Z/140$ is then their correlation matrix (trace 12).
+
+\subsection{B1: Properties of the Rayleigh quotient}
+\textbf{Bounds.} For 10{,}000 random unit vectors, $R(C,\bx)$ ranged from 0.096 to 3.190 (mean 1.004), always inside $[\lambda_{\min},\lambda_{\max}]=[0.0011,\,3.8416]$ (Figure~\ref{fig:b1}a). Proof: writing $\bx=\sum c_i\bv_i$ in the orthonormal eigenbasis gives $R=\sum\lambda_ic_i^2/\sum c_i^2$, a weighted average of eigenvalues. Random directions in 12-D almost never line up with an extreme eigenvector, so the histogram stays away from both ends.
+
+\textbf{The $\lambda_{\min}$ eigenvector} is dominated by strike\_rate ($+0.73$), boundary\_pct ($-0.46$), dot\_pct ($+0.44$), singles\_pct ($+0.22$) and six\_share ($-0.13$). Since $C\bv\approx0$, this combination is almost constant across batters: these columns are nearly linearly dependent. The cricket reason is that a strike rate is \emph{built} from ball outcomes. With dot, single, boundary and ``2s and 3s'' percentages $d+s+b+t=100$, and counting every non-single run as a 2,
+\[\text{SR}\approx s+2t+\big(4(1-\text{six\_share})+6\,\text{six\_share}\big)b = 200-2d-s+2b+2b\cdot\text{six\_share}.\]
+This formula matches the real strike rates with correlation 0.9997. \textbf{Why the dependency is not exact} (so $\lambda_{\min}$ is small, not 0): the six-share term is a \emph{product} (non-linear); 2s and 3s are lumped together; and values are rounded. A linear fit explains 99.76\% of strike-rate variance, and adding the product term gives 99.96\%.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.5\textwidth}\includegraphics[width=\linewidth]{B1_rayleigh_histogram.png}\caption{$R(C,\bx)$ for random unit vectors}\end{subfigure}%
+\begin{subfigure}{0.5\textwidth}\includegraphics[width=\linewidth]{B1_quadratic_accuracy.png}\caption{Quadratic accuracy}\end{subfigure}
+\caption{(a) All values lie between $\lambda_{\min}$ and $\lambda_{\max}$. (b) $|R(C,\bv+\varepsilon\bw)-\lambda|$ against $\varepsilon$: fitted slope $2.00$ until the machine-precision floor at $\varepsilon\approx3\times10^{-8}$.}
+\label{fig:b1}
+\end{figure}
+
+\textbf{Quadratic accuracy.} For $\bx=\bv+\varepsilon\bw$ the measured log--log slope is \textbf{2.001} (1.998 when repeated with our own B2 eigenvector). Split $\bw=\alpha\bv+\bw_\perp$; since $C\bv=\lambda\bv$ and $\bv\perp\bw_\perp$, the first-order terms cancel and
+\[R(C,\bx)-\lambda=\varepsilon^2\,\frac{\bw_\perp^\top(C-\lambda I)\bw_\perp}{\|\bx\|^2}=O(\varepsilon^2).\]
+So an eigenvector that is right to 4 digits gives an eigenvalue right to about 8, which is why every eigen-solver below uses $R$ as its eigenvalue estimate.
+
+\begin{claim}[B1.4] The stationary points of $R(A,\bx)$ ($A$ symmetric, $\bx\neq0$) are exactly the eigenvectors of $A$.\end{claim}
+\begin{proof} By the quotient rule, using $\nabla(\bx^\top A\bx)=2A\bx$ for symmetric $A$ and $\nabla(\bx^\top\bx)=2\bx$,
+\[\nabla R(\bx)=\frac{2A\bx\,(\bx^\top\bx)-2\bx\,(\bx^\top A\bx)}{(\bx^\top\bx)^2}=\frac{2}{\bx^\top\bx}\big(A\bx-R(\bx)\,\bx\big).\]
+If $\nabla R(\bx)=0$ then $A\bx=R(\bx)\bx$, so $\bx$ is an eigenvector with eigenvalue $R(\bx)$. Conversely, if $A\bv=\lambda\bv$ then $R(\bv)=\lambda$ and $\nabla R(\bv)=\frac{2}{\bv^\top\bv}(\lambda\bv-\lambda\bv)=0$. \end{proof}
+Numerically, $\|\nabla R\|=3.7\times10^{-15}$ at the top eigenvector and $3.10$ at a random vector.
+
+\subsection{B2: Power iteration and Rayleigh Quotient Iteration}
+\textbf{Methods.} Power iteration: $\bx_{k+1}=C\bx_k/\|C\bx_k\|$ with $\lambda_k=R(C,\bx_k)$. RQI: solve $(C-R(C,\bx_k)I)\mathbf y=\bx_k$ with \texttt{np.linalg.solve}, then normalise (catching \texttt{LinAlgError}).
+
+\textbf{Results} (Figure~\ref{fig:b2}). Power iteration reached $\lambda_1=3.841594658121$ in 266 iterations. Here $|\lambda_2/\lambda_1|=3.5577/3.8416=\mathbf{0.926}$ and $|\lambda_2/\lambda_1|^2=0.858$. The \textbf{measured slopes are $-0.0667$ per iteration for the eigenvalue error and $-0.0333$ for the eigenvector error}, matching $\log_{10}0.858=-0.0667$ and $\log_{10}0.926=-0.0333$ exactly. \textbf{Why:} after $k$ steps $\bx_k\propto c_1\bv_1+\sum_{i\ge2}c_i(\lambda_i/\lambda_1)^k\bv_i$, so the vector error falls like $|\lambda_2/\lambda_1|^k$. By B1's quadratic accuracy, the eigenvalue error is the \emph{square} of that, $|\lambda_2/\lambda_1|^{2k}$. Because PC1 and PC2 explain almost the same variance, the ratio is close to 1 and power iteration is slow.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{B2_convergence.png}
+\caption{Left: power iteration; eigenvalue error (solid) follows $|\lambda_2/\lambda_1|^2$, eigenvector error (dotted) follows $|\lambda_2/\lambda_1|$. Right: RQI needs 3 to 5 steps; errors are floored at $10^{-17}$ for plotting.}
+\label{fig:b2}
+\end{figure}
+
+\textbf{RQI converges cubically}: from the random start the errors were $4.6\times10^{-1}, 7.6\times10^{-2}, 3.2\times10^{-3}, 4.4\times10^{-7}, 10^{-16}$, so each step roughly cubes the error. \textbf{But which eigenvalue?} RQI is inverse iteration shifted by the current Rayleigh quotient, so it locks onto the eigenvalue \emph{nearest the starting Rayleigh quotient}. A random unit vector has $R\approx1$ (the average eigenvalue), so our random start converged to $\lambda_4=0.925$. Out of 30 random starts it found $\lambda_3$ to $\lambda_7$ and \emph{never} $\lambda_1$. Starting from 5 power-iteration steps ($R\approx3.83$), RQI converged to $\lambda_1$ in 3 steps. Practical recipe: power iteration to get close, RQI to finish.
+
+\subsection{B3: PCA as Rayleigh quotient maximisation}
+\textbf{Why PC1 maximises $R$.} For a unit $\bx$, the projected scores $Z\bx$ have variance $\frac1n\|Z\bx\|^2=\bx^\top C\bx=R(C,\bx)$. PC1 is by definition the direction of maximum variance, so it is the unit vector maximising $R$, which is the top eigenvector (B1). We found the top 3 with power iteration and \textbf{deflation} $C\leftarrow C-\lambda\bv\bv^\top$, which zeroes the found eigenvalue and leaves the other eigenpairs unchanged. Our eigenvalues match \texttt{eigh} to $2\times10^{-15}$. PC1 took 266 steps, but PC2 and PC3 only 45 and 21 because $\lambda_3/\lambda_2=0.59$.
+
+\begin{table}[H]
+\centering\small
+\caption{Loadings of the first three principal components (largest entries in bold). Explained-variance ratio: PC1 32.0\%, PC2 29.6\%, PC3 17.6\% (cumulative 79.3\%), equal to scikit-learn's to $10^{-15}$, with $|\cos\theta|=1.000000$ between our components and scikit-learn's for all three.}
+\label{tab:load}
+\begin{tabular}{lrrr|lrrr}
+\toprule
+feature & PC1 & PC2 & PC3 & feature & PC1 & PC2 & PC3\\
+\midrule
+strike\_rate & \textbf{0.39} & $-0.27$ & $-0.23$ & six\_share & 0.07 & $-0.18$ & \textbf{$-$0.38}\\
+average & 0.23 & \textbf{$-$0.38} & 0.30 & boundary\_run\_pct & \textbf{0.45} & 0.03 & $-0.28$\\
+balls\_per\_inns & 0.11 & $-0.13$ & \textbf{0.60} & powerplay\_ball\_pct & 0.31 & 0.34 & 0.17\\
+boundary\_pct & \textbf{0.47} & $-0.10$ & $-0.21$ & death\_ball\_pct & $-0.26$ & $-0.32$ & $-0.29$\\
+dot\_pct & $-0.03$ & \textbf{0.45} & 0.04 & not\_out\_pct & $-0.15$ & $-0.35$ & 0.01\\
+singles\_pct & $-0.30$ & $-0.32$ & 0.08 & thirty\_plus\_pct & 0.29 & $-0.27$ & 0.34\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Names.} \textbf{PC1 = ``boundary-hitting aggression''} (boundary\%, boundary-run share, strike rate, powerplay share and 30+ scores on one side; singles and death-overs share on the other). \textbf{PC2 = ``new-ball starter vs finisher''}: high values mean dot balls and powerplay exposure; low values mean a high average, not-outs, singles and death overs, the profile of a finisher who is often unbeaten. \textbf{Extremes of PC1} (Figure~\ref{fig:pca}): \textbf{Travis Head} (TM Head, $+6.3$): strike rate 180, 32\% of balls hit for boundaries, 75\% of balls in the powerplay, 30+ in 71\% of innings, the archetypal attacking opener. At the other end, \textbf{Thuya Aung} ($-4.6$, lower order): strike rate 56, 4\% boundaries, 62\% dot balls. Top-order batters sit on the right and upper side, lower-order batters on the lower left, but the roles overlap heavily, because PCA never looks at labels.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{B3_pca_projection.png}
+\caption{The 140 batters in the PC1--PC2 plane, coloured and shaped by role, with the two most extreme batters at each end of PC1 labelled.}
+\label{fig:pca}
+\end{figure}
+
+\subsection{B4: Fisher's linear discriminant}
+\textbf{Scatter matrices.} $S_W=\sum_c\sum_{i\in c}(\bx_i-\mathbf m_c)(\bx_i-\mathbf m_c)^\top$ and $S_B=\sum_cn_c(\mathbf m_c-\mathbf m)(\mathbf m_c-\mathbf m)^\top$ (check: $S_W+S_B$ equals the total scatter; traces 1271.8 and 408.2).
+
+\textbf{Reduction to a symmetric problem.} With $S_W=LL^\top$ and $\bu=L^\top\bw$, the problem $S_B\bw=\lambda S_W\bw$ becomes $L^{-1}S_BL^{-\top}\bu=\lambda\bu$, that is, $M\bu=\lambda\bu$ with $M$ symmetric. We never form an inverse. Our \texttt{forward\_sub} solves $LY=S_B$ column by column ($Y=L^{-1}S_B$), then $LZ=Y^\top$ gives $M$; directions come from our \texttt{back\_sub} on $L^\top\bw=\bu$. \textbf{Choice of $\varepsilon$:} $\kappa(S_W)=3.3\times10^3$ (smallest eigenvalue 0.154). The near-dependency from B1 is visible but mild, so Cholesky loses only about 3 digits and we use $\varepsilon=0$. A tiny $\varepsilon$ changed the directions by only $1-|\cos|\approx10^{-8}$.
+
+\textbf{Rank of $S_B$.} $S_B$ is a sum of 3 rank-one terms, and $\sum_cn_c(\mathbf m_c-\mathbf m)=\sum_i\bx_i-n\mathbf m=0$ links them, so $\operatorname{rank}S_B\le2$ (classes $-1$). $M$ has the same rank, so \textbf{only 2 eigenvalues are non-zero}: ours are $5.523$ and $0.504$, and the other ten are 0 to machine precision. There are only two useful discriminant directions. LD1 (91.6\% of the discriminating power) is led by powerplay\_ball\_pct ($+0.71$), the most direct trace of batting position; LD2 by death\_ball\_pct ($+0.60$), which separates lower-order finishers from the middle order.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{B4_pca_vs_lda.png}
+\caption{The same 140 batters projected onto the top two PCA directions (left) and the two LDA directions (right). Large markers are role means.}
+\label{fig:lda}
+\end{figure}
+
+\textbf{Why LDA separates better although PCA has more variance.} PCA maximises \emph{total} variance (7.40 of 12 units in its plane, against only 1.06 for LDA) and ignores labels; its main directions are style differences that exist \emph{within} every role. LDA maximises the \emph{ratio} between-role scatter / within-role scatter. Fisher's $J$ is 5.52 for LD1 vs 0.73 for PC1; the 2-D between/within ratio is 3.77 vs 0.47; and nearest-centroid accuracy is \textbf{91\% vs 72\%} (in-sample, so optimistic). \textbf{Check:} our directions match scikit-learn's \texttt{LinearDiscriminantAnalysis} (\texttt{eigen} and \texttt{svd} solvers) with $|\cos\theta|=1.0000000000$ after normalising scale and sign.
+
+\begin{keyidea}[: PCA vs LDA]
+PCA asks ``in which direction do batters differ the most?''. LDA asks ``in which direction are the \emph{roles} far apart compared with how spread out each role is?''. Both are Rayleigh quotients: PCA maximises $\bw^\top C\bw/\bw^\top\bw$, LDA maximises $\bw^\top S_B\bw/\bw^\top S_W\bw$. Cholesky turns the second into the first.
+\end{keyidea}
+
+\subsection{B5: Spectral partitioning}
+\textbf{Setup.} 76 batters (55 top, 21 lower), rows taken from the 12-D standardised matrix. Labels are used only to select them and to score the final split. Distances use $\|\mathbf a-\mathbf b\|^2=\|\mathbf a\|^2+\|\mathbf b\|^2-2\mathbf a^\top\mathbf b$. $W_{ij}=1$ if either batter is among the other's $k$ nearest neighbours; $L=D-W$.
+
+\begin{claim}[B5.2] $\bx^\top L\bx=\sum_{(i,j)\in E}(x_i-x_j)^2$.\end{claim}
+\begin{proof} With $d_i=\sum_jW_{ij}$ and $W$ symmetric,
+$\bx^\top L\bx=\sum_id_ix_i^2-\sum_{i,j}W_{ij}x_ix_j=\tfrac12\sum_{i,j}W_{ij}(x_i^2+x_j^2)-\sum_{i,j}W_{ij}x_ix_j=\tfrac12\sum_{i,j}W_{ij}(x_i-x_j)^2$. Each edge appears twice in the double sum, giving $\sum_{(i,j)\in E}(x_i-x_j)^2$. \end{proof}
+Hence $\bx^\top L\bx\ge0$, so \textbf{$L$ is positive semidefinite}; and each row of $L$ sums to $d_i-d_i=0$, so \textbf{$L\one=0$}. (Numerical check: 1010.7823952744 on both sides.)
+
+\textbf{RatioCut relaxation.} For a split $A\cup B$ put $x_i=\sqrt{|B|/|A|}$ on $A$ and $-\sqrt{|A|/|B|}$ on $B$. Each cut edge contributes $n^2/(|A||B|)$, so $\bx^\top L\bx=n\cdot\text{RatioCut}(A,B)$ with $\text{RatioCut}=\text{cut}(A,B)\,(1/|A|+1/|B|)$, while $\bx^\top\bx=n$ and $\bx\perp\one$. So $R(L,\bx)=\text{RatioCut}$. Minimising over such two-valued $\bx$ is NP-hard; \textbf{relaxing} to any real $\bx\perp\one$ gives $\min R(L,\bx)$, which is solved by the eigenvector of $\lambda_2$, the \textbf{Fiedler vector}. \textbf{Why $\bx\perp\one$:} without it the minimum is $R(L,\one)=0$, the useless ``everyone in one group'' answer. Every genuine split vector satisfies $\sum x_i=0$ anyway. \textbf{Why the Fiedler vector partitions well:} it keeps $(x_i-x_j)^2$ small across edges, so similar batters get similar values, but it must take both signs. Dense clusters end up on opposite sides of 0, and splitting by sign rounds the relaxed solution back to a partition.
+
+\textbf{Connectivity.} The number of zero eigenvalues of $L$ equals the number of connected components: the indicator of each component gives $\bx^\top L\bx=0$, and conversely $\bx^\top L\bx=0$ forces $\bx$ to be constant on each component. If the graph is disconnected, $\lambda_2=0$ and the Fiedler vector only picks out a component, so it is meaningless; our code then reports the number of components and increases $k$ step by step. In our variant the graph was \textbf{already connected at $k=5$, 10 and 20} (one zero eigenvalue, confirmed by a breadth-first search), so the rule never fired.
+
+\textbf{Fiedler solver.} Power iteration on $\sigma I-L$ with $\one$ projected out at every step. Its eigenvalues are $\sigma-\lambda_i$, so on $\one^\perp$ the dominant one is $\sigma-\lambda_2$, provided $\sigma\ge\lambda_{\max}$ (so all are non-negative). The rate is $(\sigma-\lambda_3)/(\sigma-\lambda_2)$. \textbf{Why $\sigma=1.05\hat\lambda_{\max}$ helps:} a smaller $\sigma$ makes this ratio further from 1. At $k=10$ it is $0.946$ with $\sigma=24.1$ against $0.969$ with $\sigma=2\cdot\text{max degree}=42$, so \textbf{295 instead of 525 iterations}. The 5\% margin is needed because a Rayleigh-quotient estimate of $\lambda_{\max}$ is never above the true value.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{B5_spectral_partition_k10.png}
+\caption{$k=10$. Left: the spectral split in the PCA plane from B3 (colour = Fiedler group, shape = true role, circles = misclassified). Right: the sorted Fiedler vector shows a clean jump between the two roles.}
+\label{fig:b5}
+\end{figure}
+
+\textbf{Results at $k=10$.} $\lambda_2=0.5808$ (equal to \texttt{eigvalsh}; $|\cos|=1$ with its Fiedler vector), \textbf{19 of 505 edges cut}, groups of \textbf{55 and 21}, \textbf{accuracy 97.4\%} (74/76). \textbf{A misclassified batter: K Bhurtel} (top order, placed with the lower order). His innings look like a lower-order hitter's: average 18.2 (top-order mean 28.9), 13.7 balls per innings (lower 15.1, top 19.9), six share 39.6\% (lower 41.9, top 29.2), 15.5\% of balls at the death (top 4.4) and 30+ in only 17\% of innings (top 33.7). Six of his 16 neighbours are lower-order batters, which pulls his Fiedler entry to $-0.019$, just across zero. His 52\% powerplay share keeps him close to the boundary. The other error, Thuya Aung, is the PC1 extreme from B3; his 62\% dot rate resembles a struggling top-order starter.
+
+\begin{table}[H]
+\centering\small
+\caption{Spectral partitioning for different $k$ (requested $k$ was connected each time, so ``$k$ used'' $=k$).}
+\label{tab:k}
+\begin{tabular}{rrrrrrrr}
+\toprule
+$k$ & components & edges & $\lambda_2$ & cut size & group sizes & accuracy & RatioCut\\
+\midrule
+5 & 1 & 263 & 0.0676 & 3 & 56 / 20 & 98.7\% & 0.204\\
+10 & 1 & 505 & 0.5808 & 19 & 55 / 21 & 97.4\% & 1.250\\
+20 & 1 & 972 & 3.7629 & 85 & 55 / 21 & 97.4\% & 5.593\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Effect of $k$.} More neighbours give more edges, so the graph is harder to cut: $\lambda_2$ rises from 0.068 to 3.76 and the cut from 3 to 85 edges. Accuracy stays high. Small $k$ follows the local cluster structure tightly (only 3 edges between the groups at $k=5$) but risks disconnection; large $k$ links dissimilar batters and blurs the clusters. \textbf{Unequal sizes:} the factor $1/|A|+1/|B|$ is smallest for a 38/38 split, so RatioCut leans towards balanced groups and charges the true 55/21 split $0.066$ per cut edge instead of $0.053$. Here the gap between roles is so clear that the cut term wins. With a weaker gap, the balance term could pull borderline batters into the smaller group.
+
+\subsection{B6: Self-learning: scouting search with vectors}
+\textbf{Implementation.} \texttt{cosine\_similarity} is $\bu^\top\bv/(\|\bu\|\|\bv\|)$; \texttt{top\_k} computes it for every row with one matrix--vector product, sets the query's own row to $-\infty$ and returns the $k$ largest. The query batter is position $157\bmod140=17$ in the name-sorted list, \textbf{Asif Ali} (top order). Our own choice is \textbf{Babar Azam} (middle order in this slice).
+
+\begin{table}[H]
+\centering\small
+\caption{The four top-5 lists (cosine similarity in brackets; t/m = top/middle order).}
+\label{tab:b6}
+\begin{tabular}{p{3.6cm}p{5.6cm}p{5.8cm}}
+\toprule
+Query & 12-D standardised space & 3-D PCA space\\
+\midrule
+Asif Ali (top) & SR Taylor t (.88), A Johnson t (.84), R Obuya t (.82), N Mugabe t (.79), Paing Danu m (.76) & JP Kotze t (.99), KD Kesuma t (.97), Tanzid Hasan t (.97), Liton Das t (.97), C Chatphaisan t (.96)\\
+Babar Azam (middle) & BKG Mendis t (.86), Abdul Waheed t (.78), P Nissanka t (.77), MG Erasmus m (.75), Meet Bhavsar m (.71) & Abdul Waheed t (.95), K Kadowaki-Fleming t (.93), BKG Mendis t (.89), A Sharafu t (.86), P Nissanka t (.85)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Asif Ali is a slow, dot-heavy powerplay opener (SR 105, 55\% dots, 72\% of balls in the powerplay), and his 12-D neighbours share exactly that (48 to 55\% dots, 59 to 78\% powerplay, almost no death overs). His 3-D list has \textbf{no overlap} with it: only 67.5\% of his vector's squared length lies in the first 3 PCs, so what makes him distinctive is lost. Babar Azam's ``anchor'' profile (average 33.5, 24 balls per innings, 30+ in 61\% of innings) lies along the main axes, and \textbf{3 of 5} neighbours overlap. Note the inflated 3-D cosines (0.85 to 0.99).
+
+\textbf{Embeddings and vector databases.} An \emph{embedding} maps an item (a song, a paragraph, a batter) to a vector so that similar items get nearby vectors \cite{google-emb}. Our embedding is the 12 standardised stats (or 3 PCA coordinates); Spotify or a retrieval-augmented AI assistant learns its embeddings with a neural network, but the search is identical. A \emph{vector database} stores millions of vectors and answers ``which stored vectors are nearest to this query?'' \cite{pinecone}. Exact search compares the query with everything, as our \texttt{top\_k} does for 140 batters. At scale, approximate nearest-neighbour indexes (graph-based HNSW, cluster-based IVF, product quantisation) check only a promising fraction of the data and trade a little accuracy for a big speed-up. Our scouting search is the same pipeline in miniature: embed, index (here a plain matrix), query, rank by similarity.
+
+\textbf{Why cosine rather than Euclidean?} Cosine compares the \emph{direction} (the style mix relative to the average batter) and ignores the \emph{length} (how extreme the batter is). A mild and an extreme power-hitter point the same way, so cosine calls them alike even though their Euclidean distance is large. For text, vector length often reflects incidental things like document length. Centring (our standardisation) is what makes direction meaningful. \textbf{3 vs 12 dimensions:} we gain speed and memory (4 times fewer numbers), noise removal (the near-redundant strike-rate direction from B1 is dropped) and plots. We lose 21\% of the variance and the fine details that separate similar players, as Asif Ali's lists show, and similarities become inflated.
+
+%=====================================================================
+\section{Conclusion}
+\textbf{Part A.} The three least-squares solvers agree with scikit-learn to $10^{-12}$ (GD to $10^{-6}$, set by its stopping rule), which confirms that they compute one geometric object: the orthogonal projection of $\by$ onto the column space of $X$. Our model beats the broadcast projection by 1.57 runs of RMSE ($R^2$ 0.752 vs 0.721) and, more importantly, removes its systematic $+9$-run underestimate, which comes from ignoring wickets in hand and death-overs acceleration. The practical lessons are about \emph{conditioning}: exact dependencies (dummy trap, \texttt{crr\_10}) make $X^\top X$ singular; forming $X^\top X$ squares $\kappa$; and unscaled features make $\kappa(H)$ 10{,}000 times larger, so gradient descent crawls. Standardising fixes it.
+
+\textbf{Part B.} One idea, the Rayleigh quotient, drives everything. Its extreme values are the extreme eigenvalues, and it is quadratically accurate, which explains why power iteration's eigenvalue error follows $|\lambda_2/\lambda_1|^2$ (measured: exactly $0.858$ per step) and why RQI is cubic. Maximising it gives PCA (``aggression'' and ``starter vs finisher'' explain 62\% of variance); maximising its generalised form gives LDA, which separates batting roles far better (91\% vs 72\%) because it uses the labels. Minimising it over $\one^\perp$ on a graph Laplacian gives the Fiedler vector, which recovered top vs lower order with 97 to 99\% accuracy without seeing a single label. Finally, the same vectors power a scouting search engine, the core idea of modern recommendation and retrieval systems.
+
+\begin{thebibliography}{9}\small
+\bibitem{cricsheet} Cricsheet: freely-available structured data for cricket, Open Data Commons Attribution License. \url{https://cricsheet.org}
+\bibitem{google-emb} Google, Machine Learning Crash Course: Embeddings. \url{https://developers.google.com/machine-learning/crash-course/embeddings}
+\bibitem{pinecone} Pinecone, What is a Vector Database \& How Does it Work? \url{https://www.pinecone.io/learn/vector-database/}
+\bibitem{trefethen} L.~N. Trefethen and D. Bau, \emph{Numerical Linear Algebra}, SIAM, 1997 (QR and Gram--Schmidt, conditioning, power iteration and RQI).
+\bibitem{strang} G. Strang, \emph{Introduction to Linear Algebra}, 5th ed., Wellesley-Cambridge Press, 2016 (least squares as projection, eigenvalues).
+\bibitem{luxburg} U. von Luxburg, A tutorial on spectral clustering, \emph{Statistics and Computing} 17(4), 2007 (graph Laplacian, RatioCut relaxation).
+\bibitem{fisher} R.~A. Fisher, The use of multiple measurements in taxonomic problems, \emph{Annals of Eugenics} 7(2), 1936.
+\end{thebibliography}
+
+\end{document}
