@@ -1,0 +1,7 @@
+# Libraries imported by part_A.ipynb and part_B.ipynb (Python 3.10+)
+# Tested with: numpy 2.5.3, pandas 3.0.5, matplotlib 3.11.2, seaborn 0.13.2, scikit-learn 1.9.1
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+seaborn>=0.12
+scikit-learn>=1.3
