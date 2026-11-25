@@ -1,0 +1,19 @@
+# Data pack and deliverables are never committed
+data/
+*.zip
+LA_Project_A-B-E.pdf
+
+# Python / Jupyter
+.ipynb_checkpoints/
+__pycache__/
+.venv/
+
+# OS
+.DS_Store
+
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
